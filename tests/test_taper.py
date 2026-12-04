@@ -871,6 +871,170 @@ class TestProofOfPossession:
         assert not decision.allowed
         assert "outside the 30s window" in decision.reason
 
+    def _queued_broker(self, root, tmp_path, clock):
+        """The shipped default (possession check on) with a clock the test moves."""
+        return Broker(
+            root_pub=root.public_key(),
+            adapters={"ssh.exec": SSHAdapter(), "pg.query": PostgresAdapter()},
+            audit_path=tmp_path / "audit.jsonl",
+            clock=lambda: clock[0],
+        )
+
+    def test_a_proof_that_waited_in_line_still_counts(self, root, broad_caps,
+                                                       tmp_path):
+        """The broker serves one request at a time. A proof made and sent at
+        NOW reached the broker at NOW and got its turn 40s later, behind
+        another caller's slow operation. Judged from its arrival it is fresh;
+        judged from its turn it would be refused for something the caller did
+        not do. Both halves asserted, so the test fails if arrival is ignored."""
+        clock = [NOW + 40.0]
+        broker = self._queued_broker(root, tmp_path, clock)
+        token = Token.issue(root, broad_caps, ttl_seconds=3600, now=NOW)
+        wire = token.serialize()
+
+        without = broker.decide(wire, "ssh.exec", GIT_STATUS,
+                                proof=prove(token.proving_key(), wire, "ssh.exec",
+                                            GIT_STATUS, now=NOW))
+        assert not without.allowed
+        assert "outside the 30s window" in without.reason
+
+        queued = broker.decide(wire, "ssh.exec", GIT_STATUS,
+                               proof=prove(token.proving_key(), wire, "ssh.exec",
+                                           GIT_STATUS, now=NOW),
+                               received_at=NOW)
+        assert queued.allowed, queued.reason
+
+    def test_the_wait_in_line_is_bounded(self, root, broad_caps, tmp_path):
+        """Past QUEUE_GRACE_SECONDS in line the broker's own clock applies
+        again: nothing can wait indefinitely and still count as fresh."""
+        from taper.pop import QUEUE_GRACE_SECONDS
+        clock = [NOW + QUEUE_GRACE_SECONDS + 1.0]
+        broker = self._queued_broker(root, tmp_path, clock)
+        token = Token.issue(root, broad_caps, ttl_seconds=3600, now=NOW)
+        wire = token.serialize()
+        late = broker.decide(wire, "ssh.exec", GIT_STATUS,
+                             proof=prove(token.proving_key(), wire, "ssh.exec",
+                                         GIT_STATUS, now=NOW),
+                             received_at=NOW)
+        assert not late.allowed
+        assert "outside the 30s window" in late.reason
+
+    def test_arrival_time_does_not_freshen_an_old_proof(self, root, broad_caps,
+                                                        tmp_path):
+        """The window still runs from signing to arrival: a proof signed 31s
+        before it reached the broker is refused however quickly it was served.
+        Arrival only stops the queue from counting; it is not a second chance."""
+        clock = [NOW + 1.0]
+        broker = self._queued_broker(root, tmp_path, clock)
+        token = Token.issue(root, broad_caps, ttl_seconds=3600, now=NOW - 60)
+        wire = token.serialize()
+        old = broker.decide(wire, "ssh.exec", GIT_STATUS,
+                            proof=prove(token.proving_key(), wire, "ssh.exec",
+                                        GIT_STATUS, now=NOW - 31.0),
+                            received_at=NOW)
+        assert not old.allowed
+        assert "outside the 30s window" in old.reason
+
+    def test_an_arrival_time_in_the_future_is_ignored(self, root, broad_caps,
+                                                      tmp_path):
+        """received_at comes from the broker's own clock, so it cannot be ahead
+        of now; if it ever were, it is ignored rather than trusted."""
+        clock = [NOW]
+        broker = self._queued_broker(root, tmp_path, clock)
+        token = Token.issue(root, broad_caps, ttl_seconds=3600, now=NOW)
+        wire = token.serialize()
+        ahead = broker.decide(wire, "ssh.exec", GIT_STATUS,
+                              proof=prove(token.proving_key(), wire, "ssh.exec",
+                                          GIT_STATUS, now=NOW + 60.0),
+                              received_at=NOW + 60.0)
+        assert not ahead.allowed
+        assert "outside the 30s window" in ahead.reason
+
+    def test_the_socket_server_stamps_arrival_before_the_queue(
+            self, root, broad_caps, tmp_path):
+        """End to end through the real socket server. The arrival time has to be
+        read before a request waits for the server's lock, or the fix above does
+        nothing where it matters. A slow operation holds the line, the broker's
+        clock moves 40s while the next request waits, and that request is still
+        served. Without the arrival stamp it is refused as stale (checked by
+        removing the stamp from taper/ipc.py: this test then fails)."""
+        import socket as _socket
+        import threading
+        from taper.execute import Result
+        from taper.ipc import BrokerServer
+
+        clock, reads = [NOW], []
+
+        def tick():
+            reads.append(clock[0])
+            return clock[0]
+
+        broker = Broker(
+            root_pub=root.public_key(),
+            adapters={"ssh.exec": SSHAdapter(), "pg.query": PostgresAdapter()},
+            audit_path=tmp_path / "audit.jsonl",
+            clock=tick,
+        )
+        started, release = threading.Event(), threading.Event()
+
+        class SlowFirst:
+            calls = 0
+
+            def run(self, plan):
+                SlowFirst.calls += 1
+                if SlowFirst.calls == 1:
+                    started.set()
+                    release.wait(10)
+                return Result(ok=True, exit_code=0, stdout="", stderr="")
+
+        sock = tmp_path / "b.sock"
+        server = BrokerServer(broker, SlowFirst(), sock)
+        server.start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        token = Token.issue(root, broad_caps, ttl_seconds=3600, now=NOW)
+        wire = token.serialize()
+
+        def ask(out):
+            message = {"token": wire, "operation": "ssh.exec", "request": GIT_STATUS,
+                       "proof": prove(token.proving_key(), wire, "ssh.exec",
+                                      GIT_STATUS, now=NOW)}
+            s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            s.settimeout(15)
+            s.connect(str(sock))
+            s.sendall((json.dumps(message) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            s.close()
+            out.append(json.loads(buf))
+
+        first, second = [], []
+        try:
+            t1 = threading.Thread(target=ask, args=(first,))
+            t1.start()
+            assert started.wait(10), "the first request never reached the executor"
+            # While the first request holds the lock, the only clock read is the
+            # second request's arrival stamp.
+            seen = len(reads)
+            t2 = threading.Thread(target=ask, args=(second,))
+            t2.start()
+            deadline = time.time() + 10
+            while len(reads) == seen and time.time() < deadline:
+                time.sleep(0.01)
+            assert len(reads) > seen, "the second request was never read"
+            clock[0] = NOW + 40.0          # the slow operation took 40s
+            release.set()
+            t1.join(10)
+            t2.join(10)
+        finally:
+            release.set()
+            server.close()
+        assert first and first[0]["allowed"], first
+        assert second and second[0]["allowed"], second
+
     def test_a_proof_from_the_wrong_key_is_refused(self, pop_broker, root,
                                                    broad_caps):
         """A thief who captures the chain and generates a key of their own."""

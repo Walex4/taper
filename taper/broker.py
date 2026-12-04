@@ -39,7 +39,7 @@ from .adapters import Adapter, ExecPlan
 from .attest import confirmed_layers
 from .audit import AuditLog
 from .caps import Constraint
-from .pop import NonceCache, PopError, verify_proof
+from .pop import QUEUE_GRACE_SECONDS, NonceCache, PopError, verify_proof
 from .chain import ChainError, Token, verify
 
 
@@ -101,7 +101,8 @@ class Broker:
 
     def decide(self, token_text: str, operation: str, request: dict,
                peer: Optional[dict] = None, proof: Optional[dict] = None,
-               attestation: Optional[dict] = None) -> Decision:
+               attestation: Optional[dict] = None,
+               received_at: Optional[float] = None) -> Decision:
         """`peer` is the calling process's identity as reported by the kernel
         (see ipc.peer_of), or None when the caller is in-process. It is passed
         down to the audit record so the log names who asked, not who claimed to.
@@ -109,8 +110,21 @@ class Broker:
         `proof` is the caller's proof of possession over this exact request. It
         is checked at step 0, before policy, so that "you are not the holder"
         can never be reported as "you are the holder and may not do this".
+
+        `received_at` is when the request reached the broker, by the broker's
+        own clock (ipc records it before the request waits for its turn). The
+        proof's freshness, and the workload attestation's, is judged from that
+        moment, so time spent queued behind another caller's slow operation
+        does not count against the caller. The wait is bounded by
+        QUEUE_GRACE_SECONDS; past it, or with no `received_at`, the current
+        time applies. Everything else - the chain's expiry, policy, the audit
+        record - uses the current time as before.
+        verified-by: tests/test_taper.py::TestProofOfPossession::test_a_proof_that_waited_in_line_still_counts, tests/test_taper.py::TestProofOfPossession::test_the_wait_in_line_is_bounded, tests/test_taper.py::TestProofOfPossession::test_arrival_time_does_not_freshen_an_old_proof, tests/test_taper.py::TestProofOfPossession::test_an_arrival_time_in_the_future_is_ignored
         """
         now = self.clock()
+        proof_now = now
+        if received_at is not None and 0.0 <= now - float(received_at) <= QUEUE_GRACE_SECONDS:
+            proof_now = float(received_at)
 
         # 1. The chain. Any failure here is terminal and unlogged-as-allowed.
         try:
@@ -148,7 +162,7 @@ class Broker:
             try:
                 workload = verify_workload(attestation, self.spiffe_bundle, wanted,
                                            token_text, operation, request,
-                                           self.nonces, now=now)
+                                           self.nonces, now=proof_now)
             except SpiffeError as exc:
                 decision = Decision(False, str(exc), operation, {},
                                     token_ids=token.revocation_ids(), subject=subject, workload=workload)
@@ -164,7 +178,7 @@ class Broker:
         if self.require_proof or proof is not None:
             try:
                 verify_proof(token.holder_public_key(), token_text, operation,
-                             request, proof, self.nonces, now=now)
+                             request, proof, self.nonces, now=proof_now)
             except PopError as exc:
                 decision = Decision(False, str(exc), operation, {},
                                     token_ids=token.revocation_ids(), subject=subject,

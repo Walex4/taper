@@ -52,6 +52,18 @@ grammar, and DESIGN.md §7 now records why it moved and what it still refuses.
   covers the issuer call and the cache is read again under it, so a second
   caller never mints a second token or sends a refresh token the first one
   already rotated. Defense in depth: the broker serves one request at a time.
+- **Fixed:** time spent waiting in the broker's queue counted against the
+  30-second proof window. The broker serves one request at a time, so one slow
+  operation (the first after a restart took about 12s each) aged every proof
+  queued behind it, and they were refused as stale through no fault of the
+  caller. Seen in production after a security update restarted the broker.
+  The socket server now stamps each request when it arrives, before it waits,
+  and the proof (and a workload attestation) is judged from that moment. The
+  window itself is unchanged: a proof signed more than 30s before it arrived
+  is still refused. The allowance is bounded (`QUEUE_GRACE_SECONDS`, 120s);
+  past it the broker's own clock applies again. Token expiry, policy and the
+  audit record still use the time of the decision. `tower/` keeps its own
+  copy of the accept loop and is not changed here.
 - Red team: 19 new cases, 250 in all.
 
 ## v0.5.0 — 2026-10-27
