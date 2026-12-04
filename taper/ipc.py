@@ -32,6 +32,7 @@ import os
 import socket
 import struct
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -148,6 +149,9 @@ class BrokerServer:
             raw = self._recv_line(conn)
             if raw is None:
                 return
+            # Arrival, by the broker's clock, before the request waits its turn
+            # for the lock below: the proof is judged from here (Broker.decide).
+            received_at = getattr(self.broker, "clock", time.time)()
             try:
                 message = json.loads(raw)
             except json.JSONDecodeError as exc:
@@ -179,7 +183,8 @@ class BrokerServer:
                 decision = self.broker.decide(token, operation, request,
                                               peer=peer.as_dict(),
                                               proof=message.get("proof"),
-                                              attestation=message.get("attestation"))
+                                              attestation=message.get("attestation"),
+                                              received_at=received_at)
                 if not decision.allowed:
                     self.log(f"DENY  {peer} {operation}: {decision.reason}")
                     self._send(conn, {"allowed": False, "reason": decision.reason})

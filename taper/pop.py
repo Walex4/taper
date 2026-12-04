@@ -71,11 +71,22 @@ DOMAIN = b"\x00taper-pop\x00"
 # enough for clock skew between two processes on one host, narrow enough that
 # the nonce cache holding one window's worth of nonces stays small.
 WINDOW_SECONDS = 30.0
+# How long a request may wait in the broker's queue and still have its proof
+# judged from when it arrived (see Broker.decide). The broker serves one
+# request at a time, so a slow operation ahead of it would otherwise age every
+# proof behind it past WINDOW_SECONDS. Past this bound the broker's own clock
+# applies again, so nothing waits indefinitely and still counts as fresh.
+QUEUE_GRACE_SECONDS = 120.0
 
-# Bounded so a caller cannot grow the broker's memory by sending nonces. At one
-# window's width this is far more than any real client produces; the oldest
-# entries fall out, and an entry older than the window is unusable anyway
-# because the timestamp check rejects it first.
+# Bounded so a caller cannot grow the broker's memory by sending nonces. The
+# oldest entries fall out. A nonce only has to be remembered while a replay of
+# its proof could still pass the timestamp check: one window either side of the
+# signing time, plus QUEUE_GRACE_SECONDS for a replay that arrived in time and
+# then waited in the queue, so 180s in all. Evicting a live entry would take
+# more than 45 verified proofs a second, sustained for that long, through a
+# broker that serves one request at a time and runs each one; that is far more
+# than any real client produces. Only verified proofs are remembered, so a
+# caller without the key cannot fill the cache.
 # verified-by: tests/test_taper.py::TestProofOfPossession::test_the_nonce_cache_is_bounded
 NONCE_CAPACITY = 8192
 
