@@ -176,7 +176,15 @@ class RemoteTower:
         except OSError as exc:
             raise ClearanceRefused(f"cannot reach the tower: {exc}") from None
         try:
-            conn.sendall((json.dumps(message) + "\n").encode())
+            try:
+                conn.sendall((json.dumps(message) + "\n").encode())
+            except (BrokenPipeError, ConnectionResetError):
+                # A tower that refuses this caller answers before reading the
+                # request, then closes. If it closed before the request was all
+                # written, the write fails, but its answer is already here to
+                # read. Read it rather than report a broken pipe.
+                # verified-by: tests/test_tower.py::TestTowerSocket::test_an_answer_sent_before_the_request_is_read_is_kept
+                pass
             chunks, total = [], 0
             while True:
                 chunk = conn.recv(8192)

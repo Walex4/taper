@@ -3631,3 +3631,34 @@ class TestDeclaredExecution:
         result = Executor(ChainProvider(Bad()), timeout=2).run(plan)
         assert not result.ok and "s3cr3t" not in result.stderr + result.stdout
         assert "'t'" in result.stderr
+
+
+class TestEarlyAnswer:
+    """The broker refuses a caller it does not permit before reading the
+    request, then closes. A client whose write was still going on saw a broken
+    pipe and threw away the refusal it had already been sent."""
+
+    def test_a_refusal_sent_before_the_request_is_read_is_kept(
+            self, pop_broker, tmp_path):
+        import os
+        import threading
+        from taper.ipc import BrokerClient, BrokerServer
+
+        class NeverRuns:
+            def run(self, plan):
+                raise AssertionError("a refused caller reached the executor")
+
+        sock = tmp_path / "b.sock"
+        server = BrokerServer(pop_broker, NeverRuns(), sock,
+                              allowed_uids={os.getuid() + 4242})
+        server.start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            # Larger than the socket's buffer, so the broker has closed before
+            # the write can finish: the order that used to lose the answer.
+            reply = BrokerClient(sock, timeout=10, key_file=None).call(
+                "t", "ssh.exec", {"pad": "x" * 600_000})
+        finally:
+            server.close()
+        assert reply["allowed"] is False
+        assert "is not permitted" in reply["reason"], reply

@@ -318,7 +318,15 @@ class BrokerClient:
                 except SpiffeError as exc:
                     return {"allowed": False,
                             "reason": f"cannot attest this workload: {exc}"}
-            conn.sendall((json.dumps(message) + "\n").encode())
+            try:
+                conn.sendall((json.dumps(message) + "\n").encode())
+            except (BrokenPipeError, ConnectionResetError):
+                # The broker refuses a caller it does not permit before reading
+                # the request, then closes. If it closed before the request was
+                # all written, the write fails, but its answer is already here to
+                # read. tower/client.py has the same handling; keep them in step.
+                # verified-by: tests/test_taper.py::TestEarlyAnswer::test_a_refusal_sent_before_the_request_is_read_is_kept
+                pass
             chunks = []
             while True:
                 chunk = conn.recv(8192)
