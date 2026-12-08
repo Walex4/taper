@@ -64,6 +64,13 @@ grammar, and DESIGN.md §7 now records why it moved and what it still refuses.
   past it the broker's own clock applies again. Token expiry, policy and the
   audit record still use the time of the decision. `tower/` keeps its own
   copy of the accept loop and is not changed here.
+- **Fixed:** a refusal sent before the request was read could be lost. The
+  broker and the tower turn away a caller they do not permit before reading
+  its request, then close. If they closed before the client had finished
+  writing, the client's write failed with a broken pipe and it reported a
+  protocol error instead of the refusal it had already been sent. Both clients
+  now read the answer anyway. Seen as a crash in the scheduled red-team run on
+  2026-12-07 ("tower protocol error: [Errno 32] Broken pipe").
 - Red team: 19 new cases, 250 in all.
 
 ## v0.5.0 — 2026-10-27

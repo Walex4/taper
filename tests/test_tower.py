@@ -1069,6 +1069,29 @@ class TestTowerSocket:
         assert list(tower.audit.read()) == []
         server.close()
 
+    def test_an_answer_sent_before_the_request_is_read_is_kept(
+            self, root, ca, tmp_path):
+        """The tower refuses an unlisted uid before reading, then closes. When
+        it closed before the request was all written, the client's write failed
+        with a broken pipe and the refusal it had already been sent was thrown
+        away (a scheduled red-team run failed this way). A request larger than
+        the socket's buffer makes that order certain. The refusal must arrive."""
+        import threading
+        from tower.client import RemoteTower
+        from tower.serve import TowerServer
+        tower = Tower(ca=ca, root_pub=root.public_key(),
+                      audit=AuditLog(tmp_path / "a.jsonl"), clock=lambda: NOW)
+        server = TowerServer(tower, tmp_path / "t.sock",
+                             allowed_uids={os.getuid() + 12345})
+        server.start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            answer = RemoteTower(tmp_path / "t.sock", timeout=10)._call(
+                {"call": "status", "pad": "x" * 600_000})
+        finally:
+            server.close()
+        assert answer["ok"] is False and "may not ask" in answer["refused"]
+
     def test_the_tape_names_the_uid_that_asked(self, served, root):
         broker = self._broker(root, served.client, served.tmp)
         token = Token.issue(root, CAPS, ttl_seconds=3600, now=NOW, subject="a@b")
