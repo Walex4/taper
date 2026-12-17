@@ -44,8 +44,16 @@ class ClearedBroker(Broker):
         self.tower.revoke(revocation_id)
 
     def decide(self, token_text: str, operation: str, request: dict,
-               peer: Optional[dict] = None, proof: Optional[dict] = None) -> Decision:
-        decision = super().decide(token_text, operation, request, peer=peer, proof=proof)
+               peer: Optional[dict] = None, proof: Optional[dict] = None,
+               attestation: Optional[dict] = None,
+               received_at: Optional[float] = None) -> Decision:
+        # Same parameters as Broker.decide, passed through. BrokerServer (the
+        # `taper broker` daemon) always sends attestation and received_at; a
+        # narrower signature here turned every request to a cleared broker
+        # over the socket into "internal error".
+        # verified-by: tests/test_tower.py::TestClearedBroker::test_decide_takes_everything_the_daemon_sends
+        decision = super().decide(token_text, operation, request, peer=peer, proof=proof,
+                                  attestation=attestation, received_at=received_at)
         if not decision.allowed or decision.plan is None:
             return decision
         plan = decision.plan
