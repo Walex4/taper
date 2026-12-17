@@ -451,13 +451,24 @@ proof it names. Nothing about the target is a credential anywhere: a leaked
 chain needs the key, a leaked proof is for one request and used once, a
 leaked attestation is for that proof.
 
-First deployment: an agency platform on Vercel (a Python function using this
-module) serving five operations, with ending an unclosed visit held in Tower
-and demanded by the platform. Its test runs the broker, the tower and an
-approver under separate uids on a GitHub runner and calls the live platform:
-allowed calls run; a call with no token, a stolen chain without its key, a
-replayed proof, a changed request and a forged or reused attestation are
-each refused by the platform itself, with no broker in the path.
+First deployment, 17 December 2026: an agency platform on Vercel (a Python
+function using this module) serving five operations, with ending an unclosed
+visit held in Tower and the attestation demanded by the platform. Its test runs
+the broker, the tower and an approver under separate uids on a GitHub runner
+and calls the live platform, 20 checks. Through the broker, allowed calls run
+and the held call waits until the approver (not the broker's uid) releases it,
+then runs with the tower's attestation. Sent straight to the platform with no
+broker in the path, each of these is refused by the platform itself: no token,
+the chain with a proof from another key, a token from a root it does not
+trust, a replayed proof, a request changed from the one signed, a request the
+grant does not allow, the held operation without an attestation, and with one
+signed by another CA. A reused attestation, an expired one and one for another
+host are refused in `tests/test_target.py`.
+
+The attestation is signed with the same CA key as the Postgres certificates,
+under its own domain prefix (`\x00taper-attest\x00`), so no attestation can be
+read as a certificate signature or the reverse: a TBSCertificate is DER and
+starts with 0x30.
 
 Still not reachable, and not pretended to be: services you do not control
 (stage 3 needs the target to run the check), and the case where the target's
