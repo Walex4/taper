@@ -317,7 +317,19 @@ class Executor:
 
         ref = plan.secret_refs.get("authorization")
         value = None
-        if ref:
+        if plan.detail.get("auth") == "taper":
+            # Stage 3: the target verifies the token itself. What goes is the
+            # chain, the holder's proof, the request it signed and any tower
+            # attestation - nothing from the vault, because nothing is in it.
+            # verified-by: tests/test_target.py::TestForwarding::test_the_executor_sends_what_the_target_verifies
+            from .target import forward_headers
+            if not plan.carry:
+                return Result(False, -1, "", "nothing to forward: this operation goes to "
+                              "a target that verifies the token itself, and this call "
+                              "carried no proof of possession (set TAPER_KEY_FILE for "
+                              "the caller)")
+            headers.update(forward_headers(plan.carry))
+        elif ref:
             value = self.secrets.require(ref)
             # A line break in a header value is refused by http.client with
             # the value quoted in the exception - the credential, in the text

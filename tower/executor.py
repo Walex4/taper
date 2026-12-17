@@ -56,6 +56,16 @@ class ClearedExecutor(Executor):
         # operation and the certificate says which one.
         return material.key_openssh.decode(), material.cert_line.decode()
 
+    def _http(self, plan):
+        # Stage 3: the tower's attestation travels with the forwarded token.
+        # Taken once, like every clearance's material.
+        # verified-by: tests/test_target.py::TestTowerAttestation::test_the_attestation_is_forwarded_and_taken_once
+        clearance = plan.detail.get("clearance")
+        if clearance is not None and clearance.get("kind") == "http" and plan.carry:
+            material = self.tower.take(clearance["id"])
+            plan.carry = {**plan.carry, "clearance": material.text}
+        return super()._http(plan)
+
     def _inject(self, plan):
         clearance = plan.detail.get("clearance")
         if clearance is None or clearance.get("kind") != "aws":

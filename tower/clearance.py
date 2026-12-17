@@ -309,6 +309,25 @@ class Tower:
                 self._refuse(f"sts refused the session: {exc}", operation, decision, now)
             role = spec["role_arn"]
             extra = {"session_policy": policy}
+        elif kind == "http":
+            # Stage 3. Only for a target that verifies the token itself: a
+            # vault credential for HTTP is not the tower's to replace, and an
+            # attestation sent to a service that reads a stored key would
+            # authorise nothing and say otherwise.
+            # verified-by: tests/test_target.py::TestTowerAttestation::test_an_http_call_to_a_taper_target_is_attested
+            # verified-by: tests/test_target.py::TestTowerAttestation::test_http_with_a_vault_credential_is_not_attested
+            if plan.detail.get("auth") != "taper":
+                self._refuse("tower attests http only for a target that verifies the "
+                             "token itself (authorization: {\"taper\": true})",
+                             operation, decision, now)
+            from urllib.parse import urlsplit
+            from taper.attestation import claims_for
+            host = urlsplit(plan.detail["url"]).hostname or ""
+            material = self.ca.attest(claims_for(
+                clearance_id, token_text, operation, request, proof["nonce"],
+                token.subject(), host, self.issued_by, now))
+            role = host
+            extra = {"host": host}
         else:
             self._refuse(f"tower does not clear plans of kind {kind!r}", operation,
                          decision, now)

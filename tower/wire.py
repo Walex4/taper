@@ -115,6 +115,9 @@ def material_to_json(material, kind: str) -> dict:
                 "secret_access_key": material.secret_access_key,
                 "session_token": material.session_token,
                 "serial": str(material.serial), "not_after": material.not_after}
+    if kind == "http":
+        return {"kind": "http", "text": material.text, "serial": str(material.serial),
+                "not_after": material.not_after}
     raise ValueError(f"no wire form for material of kind {kind!r}")
 
 
@@ -138,6 +141,10 @@ def material_from_json(doc) -> Any:
                           secret_access_key=str(doc["secret_access_key"]),
                           session_token=str(doc["session_token"]),
                           serial=int(doc["serial"]), not_after=float(doc["not_after"]))
+    if kind == "http":
+        from .ca import AttestationMaterial
+        return AttestationMaterial(text=str(doc["text"]), serial=int(doc["serial"]),
+                                   not_after=float(doc["not_after"]))
     raise ValueError(f"unknown material kind {kind!r}")
 
 

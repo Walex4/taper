@@ -70,6 +70,9 @@ class ClearedBroker(Broker):
             if self.tower.sts is None:
                 return decision                    # vault key, as before
             role = plan.detail["aws"]["role_arn"]
+        elif plan.kind == "http" and plan.detail.get("auth") == "taper":
+            # Stage 3: the target verifies the token; the tower co-signs.
+            role = "attest"
         elif plan.kind == "process" and "identity" in plan.secret_refs:
             if self.tower.ssh_ca is None:
                 return decision                    # vault identity, as before

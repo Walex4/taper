@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 
 @dataclass
@@ -20,6 +20,13 @@ class ExecPlan:
     # so a plan is safe to log verbatim.
     secret_refs: dict[str, str] = field(default_factory=dict)
     detail: dict[str, Any] = field(default_factory=dict)
+    # What one call carries to a target that verifies the token itself
+    # (stage 3): the chain, the holder's proof, the request it signed, and the
+    # tower's attestation when there is one. Not a credential - none exists for
+    # such a target - but a proof is single-use and the log is read by many,
+    # so this is never logged, never fingerprinted and never compared.
+    # verified-by: tests/test_target.py::TestForwarding::test_what_is_forwarded_never_reaches_the_audit_log
+    carry: Optional[dict] = field(default=None, repr=False, compare=False)
 
     def redacted(self) -> dict:
         """Exactly what goes in the audit log."""

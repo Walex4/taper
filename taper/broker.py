@@ -298,6 +298,17 @@ class Broker:
                                 token_ids=token_ids, subject=subject, workload=workload)
             self._record(decision, peer)
             return decision
+        # 6. A target that verifies the token itself (no-vault stage 3) is
+        # sent what it needs to: the chain, the holder's proof and the request
+        # the holder signed - the target checks all three with its own keys and
+        # its own copy of the operation. A call with no proof (in-process mode
+        # with no TAPER_KEY_FILE) carries nothing, and the executor says so
+        # rather than send a request bound to fail at the other end.
+        # verified-by: tests/test_target.py::TestForwarding::test_a_call_without_a_proof_is_not_forwarded
+        if plan.kind == "http" and plan.detail.get("auth") == "taper" \
+                and isinstance(proof, dict):
+            plan.carry = {"token": token_text, "proof": dict(proof),
+                          "operation": operation, "request": request}
         decision = Decision(True, "ok", operation, attributes, plan=plan,
                             token_ids=token_ids, subject=subject, workload=workload)
         self._record(decision, peer)
