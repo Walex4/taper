@@ -5,6 +5,33 @@ is written to be read on its own.
 
 ## Unreleased
 
+**Stage 2 works as documented.** Running `taper broker` and `tower serve`
+under separate uids, set up exactly as the README and
+`scripts/setup-tower-user.sh` say, against a Postgres that admits the agent
+role only by tower certificate, turned up four faults. Each fix has a test
+that fails without it.
+
+- **Fixed:** `taper broker` ignored `TAPER_TOWER_SOCKET` unless `TAPER_TOWER`
+  was also set, so the documented stage-2 setup (socket set, `TAPER_TOWER`
+  unset) started a plain broker with no tower and said nothing. Either
+  variable now attaches the tower; the socket still wins.
+- **Fixed:** `taper broker` started its broker with proof of possession off
+  (the CLI helper defaulted `require_proof=False`), so a token with no proof
+  was accepted by the daemon; only a tower behind it re-checked.
+  `scripts/live_check.py` check 2 exists to catch exactly this. The daemon now
+  requires the proof itself. **Breaking** only for callers that never sent
+  one: every documented path (`mcp-serve.sh`, `taper serve --socket` with
+  `TAPER_KEY_FILE`, the demos) already does.
+- **Fixed:** `ClearedBroker.decide()` did not take `attestation=` or
+  `received_at=`, which `BrokerServer` always passes, so every request to a
+  cleared broker over the socket answered "internal error". It now takes and
+  passes through every parameter `Broker.decide()` does; a test pins the two
+  signatures together.
+- **Fixed:** `tower serve` loaded the declared operations but did not register
+  them in its own process, so every clearance for a declared operation was
+  refused as "unknown operation". Stage 1 hid this: there the broker's startup
+  had registered them in the same process.
+
 **Declared operations reach an API read, and free text has a place.** The
 first deployment outside the demo — an inbox agent that reads Instagram,
 Facebook and Shopify and writes one row per message — did not fit the frozen

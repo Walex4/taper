@@ -215,6 +215,13 @@ def _build_tower(args):
             sys.exit(f"refused to start: {len(catalog.errors)} declared operation(s) "
                      f"in {ops_dir} do not compile for the tower. `taper ops check`.")
         definitions = catalog.hashes()
+        # Register them in THIS process's operation registry. Tower.clear()
+        # validates each request with ops.get(operation); in stage 1 the
+        # broker's own startup had registered them in the same process, but a
+        # tower under its own uid is its own process, and without this every
+        # declared operation came back "unknown operation".
+        # verified-by: tests/test_tower.py::TestTowerSocket::test_a_tower_process_knows_the_declared_operations
+        catalog.register()
         adapters.update(catalog.adapters(ssh_adapter=adapters["ssh.exec"],
                                          http_adapter=adapters["http.request"]))
 

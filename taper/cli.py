@@ -1581,14 +1581,28 @@ def _spiffe_bundle():
         sys.exit(f"{RED}refused to start:{OFF} {exc}")
 
 
-def _broker_and_executor(root_pub, adapters, audit_path, secrets, require_proof=False):
-    """A plain Broker and Executor - or, when TAPER_TOWER is set and the
-    tower package is installed, cleared ones. Tower is a separate track and
-    an optional import; Taper without it is unchanged."""
+def _broker_and_executor(root_pub, adapters, audit_path, secrets, require_proof=True):
+    """A plain Broker and Executor - or, when TAPER_TOWER or TAPER_TOWER_SOCKET
+    is set and the tower package is installed, cleared ones. Tower is a
+    separate track and an optional import; Taper without it is unchanged.
+
+    require_proof defaults ON, as Broker's does. This is what `taper broker`
+    runs; a default of False here made the daemon accept a token with no proof
+    of possession, and only a tower behind it (when attached) noticed.
+
+    The tower is attached when EITHER variable is set. Stage 2 is documented as
+    TAPER_TOWER_SOCKET alone (README, setup-tower-user.sh, the unit file), and
+    attach() honours the socket first - but this gate used to look at
+    TAPER_TOWER only, so the documented setup started a plain broker with no
+    tower and said nothing.
+
+    verified-by: tests/test_tower.py::TestAttach::test_the_broker_command_attaches_with_the_socket_alone
+    verified-by: tests/test_tower.py::TestAttach::test_the_broker_command_requires_proof_by_default
+    """
     from .broker import Broker
     from .execute import Executor
     bundle = _spiffe_bundle()
-    if os.environ.get("TAPER_TOWER", "").strip():
+    if os.environ.get("TAPER_TOWER", "").strip() or os.environ.get("TAPER_TOWER_SOCKET", "").strip():
         try:
             from tower.attach import attach
         except ImportError:

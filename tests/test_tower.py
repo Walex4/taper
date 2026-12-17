@@ -243,6 +243,17 @@ class TestTower:
 
 
 class TestClearedBroker:
+    def test_decide_takes_everything_the_daemon_sends(self):
+        """BrokerServer calls decide() with attestation= and received_at=. The
+        cleared broker must take every parameter the plain one does, or the
+        daemon answers "internal error" to every request once a tower is attached."""
+        import inspect
+        from taper.broker import Broker
+        from tower.broker import ClearedBroker
+        plain = set(inspect.signature(Broker.decide).parameters)
+        cleared = set(inspect.signature(ClearedBroker.decide).parameters)
+        assert plain <= cleared, sorted(plain - cleared)
+
     def test_an_allowed_sql_decision_carries_a_clearance(self, broker, tower, root):
         token = Token.issue(root, CAPS, ttl_seconds=3600, now=NOW, subject="alice@example.com")
         d = call(broker, token, "pg.query", SELECT)
@@ -441,6 +452,32 @@ class TestAttach:
         assert isinstance(broker, ClearedBroker) and isinstance(executor, ClearedExecutor)
         assert isinstance(tower, RemoteTower)
         assert tower.path == tmp_path / "tower.sock"
+
+    def test_the_broker_command_attaches_with_the_socket_alone(self, root, tmp_path, monkeypatch):
+        """`taper broker` with TAPER_TOWER_SOCKET and no TAPER_TOWER - the stage-2
+        setup as documented - must come up cleared, not plain."""
+        from taper.cli import _broker_and_executor
+        from tower.broker import ClearedBroker
+        from tower.client import RemoteTower
+        monkeypatch.delenv("TAPER_TOWER", raising=False)
+        monkeypatch.setenv("TAPER_TOWER_SOCKET", str(tmp_path / "tower.sock"))
+        broker, executor, tower = _broker_and_executor(
+            root.public_key(), {"pg.query": PostgresAdapter()},
+            tmp_path / "audit.jsonl", ChainProvider([]))
+        assert isinstance(broker, ClearedBroker) and isinstance(tower, RemoteTower)
+
+    def test_the_broker_command_requires_proof_by_default(self, root, tmp_path, monkeypatch):
+        """The daemon's broker checks possession itself, with or without a tower."""
+        from taper.cli import _broker_and_executor
+        for env in ({}, {"TAPER_TOWER_SOCKET": str(tmp_path / "tower.sock")}):
+            monkeypatch.delenv("TAPER_TOWER", raising=False)
+            monkeypatch.delenv("TAPER_TOWER_SOCKET", raising=False)
+            for k, v in env.items():
+                monkeypatch.setenv(k, v)
+            broker, _, _ = _broker_and_executor(
+                root.public_key(), {"pg.query": PostgresAdapter()},
+                tmp_path / "audit.jsonl", ChainProvider([]))
+            assert broker.require_proof is True, env
 
     def test_no_environment_means_a_plain_broker(self, root, tmp_path):
         from taper.broker import Broker
@@ -961,6 +998,37 @@ class TestTowerSocket:
     ClearedExecutor, a RemoteTower in place of a Tower, and the same
     clearance out the other end.
     """
+
+    def test_a_tower_process_knows_the_declared_operations(self, tmp_path):
+        """`tower serve` builds its tower in its own process. A declared
+        operation must validate there, or every clearance for one is refused
+        as "unknown operation". A subprocess, because the operation registry
+        is per process and this test process may already have registered it."""
+        import shutil
+        import subprocess
+        repo = Path(__file__).resolve().parent.parent
+        home, ops_dir = tmp_path / "tower", tmp_path / "ops"
+        ops_dir.mkdir()
+        shutil.copy(repo / "ops" / "orders.recent.json", ops_dir)
+        env = {**os.environ, "TAPER_TOWER": str(home), "TAPER_OPS": str(ops_dir),
+               "TAPER_HOME": str(tmp_path / "broker")}
+        env.pop("TAPER_TOWER_SOCKET", None)
+        run = lambda code: subprocess.run([sys.executable, "-c", code], env=env,
+                                          capture_output=True, text=True, cwd=repo)
+        made = run("import sys; from tower.cli import main; sys.argv=['tower','init']; main()")
+        assert made.returncode == 0, made.stderr
+        made = run("import sys; from taper.cli import main; sys.argv=['taper','init']; main()")
+        assert made.returncode == 0, made.stderr
+        shutil.copy(tmp_path / "broker" / "root.pub", home / "root.pub")
+        built = run(
+            "import argparse\n"
+            "from tower import cli\n"
+            f"cli._build_tower(argparse.Namespace(root_pub={str(home / 'root.pub')!r}, "
+            f"audit={str(home / 'audit.jsonl')!r}, allow_writable_config=True))\n"
+            "from taper import ops\n"
+            "ops.get('orders.recent').validate({'database': 'shop', 'customer': 1})\n"
+            "print('known')\n")
+        assert built.returncode == 0 and "known" in built.stdout, built.stderr[-600:]
 
     @pytest.fixture
     def served(self, root, ca, tmp_path):
