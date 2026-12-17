@@ -5,6 +5,24 @@ is written to be read on its own.
 
 ## Unreleased
 
+**No-vault stage 3 for HTTP: the target verifies the token.** For a service
+you control, nothing is stored for it anywhere. `docs/no-vault.md` has the
+design and where it stands.
+
+- A declared HTTP operation may name `"authorization": {"taper": true}`. The
+  broker then forwards the chain, the holder's proof and the signed request
+  (`Authorization: Taper`, `Taper-Proof`, `Taper-Request`) instead of a vault
+  secret. What is forwarded rides on the plan and is never logged.
+- With a tower attached, such a call is cleared with an **attestation**: the
+  tower's CA signature over the chain, operation, request, subject, host and
+  the proof's nonce, valid for sixty seconds (`taper/attestation.py`), sent as
+  `Taper-Clearance`. Holds apply as for any clearance.
+- `taper.target.TargetVerifier`: the target's check. It runs Taper's own
+  decision with the target's trust set and definitions, matches the HTTP
+  request to the signed one, uses each proof once (with a shared store across
+  instances), and verifies the tower's attestation where the target demands
+  one. 19 tests in `tests/test_target.py`.
+
 **Stage 2 works as documented.** Running `taper broker` and `tower serve`
 under separate uids, set up exactly as the README and
 `scripts/setup-tower-user.sh` say, against a Postgres that admits the agent

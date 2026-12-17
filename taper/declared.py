@@ -552,10 +552,20 @@ def _compile_authorization(where: str, raw: Any) -> dict | None:
     """A secret ref (sent verbatim as Authorization, as before), or
     {"ref", "header"?, "scheme"?}: the header a service reads its key from,
     and a scheme word the broker writes in front of the secret.
+
+    Or {"taper": true}: no-vault stage 3. The target verifies the Taper token
+    itself, so no credential for it exists anywhere; the broker forwards the
+    chain, the holder's proof and the request it signed (see taper/target.py).
     verified-by: tests/test_taper.py::TestHttpDeclared::test_a_credential_header_may_not_frame_the_request
+    verified-by: tests/test_target.py::TestDeclaration::test_a_taper_target_needs_no_secret_and_a_literal_host
     """
     if raw is None:
         return None
+    if isinstance(raw, dict) and "taper" in raw:
+        if set(raw) != {"taper"} or raw["taper"] is not True:
+            raise _fail(where, "'authorization' for a target that verifies the token "
+                        "itself is exactly {\"taper\": true}")
+        return {"taper": True, "ref": None, "header": "Authorization", "scheme": "Taper"}
     if isinstance(raw, str):
         if not _SECRET_REF.match(raw):
             raise _fail(where, "'authorization' is a secret ref")
@@ -907,7 +917,7 @@ class DeclaredAdapter(Adapter):
             return {s.get("dsn", "pg.dsn")}
         if self.decl.kind == "http":
             auth = _compile_authorization("", s.get("authorization"))
-            return {auth["ref"]} if auth else set()
+            return {auth["ref"]} if auth and auth["ref"] else set()
         return set()
 
     def derive(self, request: dict) -> dict[str, Any]:
@@ -1087,7 +1097,12 @@ class DeclaredAdapter(Adapter):
                 if pairs:
                     plan.detail["url"] += "?" + "&".join(pairs)
             auth = _compile_authorization("", s.get("authorization"))
-            if auth is not None:
+            if auth is not None and auth.get("taper"):
+                # Stage 3: nothing from the vault. The broker attaches what to
+                # forward (plan.carry) after it has decided, from the request
+                # the holder signed.
+                plan.detail["auth"] = "taper"
+            elif auth is not None:
                 plan.secret_refs["authorization"] = auth["ref"]
                 plan.detail["auth_header"] = auth["header"]
                 if auth["scheme"]:

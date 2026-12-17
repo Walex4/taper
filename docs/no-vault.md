@@ -424,6 +424,45 @@ signed before the runway answered, and reordering that means giving the tower
 its own read-only connection to every target, which is exactly the network
 the hardened unit denies it. That and the split key want resolving together.
 
+**Stage 3, HTTP — built, 16 December 2026.** For a service you control, the
+target verifies the token itself. A declared HTTP operation names
+`"authorization": {"taper": true}` instead of a vault reference (with a
+literal host, as every credentialed operation must), and for it the broker
+holds nothing: after its decision it forwards the chain, the holder's proof
+and the request the holder signed (`Authorization: Taper <chain>`,
+`Taper-Proof`, `Taper-Request`), carried on the plan but never logged, never
+fingerprinted. With a tower attached, the tower clears the call as it clears
+any other - its own reading of the chain, the proof, the grant and the plan,
+and a hold if one applies - and what it issues is an attestation rather than a
+credential: a statement signed with its CA key, naming the chain, the
+operation, the request digest, the subject, the target's host and the proof's
+nonce, good for sixty seconds (`taper/attestation.py`). It travels as
+`Taper-Clearance`.
+
+The target runs `taper.target.TargetVerifier`: Taper's own `Broker.decide`
+with the target's trust set and the target's own copy of each declared
+operation - so the target and the broker can never disagree about what a
+token permits - then compares the HTTP request it received with the plan it
+builds itself (method, host, path and query, body), consumes the proof's
+nonce in a store every instance of the service shares, and, for operations it
+names, verifies the tower's attestation against the CA certificate it trusts
+and against this exact call. An attestation is exactly as single-use as the
+proof it names. Nothing about the target is a credential anywhere: a leaked
+chain needs the key, a leaked proof is for one request and used once, a
+leaked attestation is for that proof.
+
+First deployment: an agency platform on Vercel (a Python function using this
+module) serving five operations, with ending an unclosed visit held in Tower
+and demanded by the platform. Its test runs the broker, the tower and an
+approver under separate uids on a GitHub runner and calls the live platform:
+allowed calls run; a call with no token, a stolen chain without its key, a
+replayed proof, a changed request and a forged or reused attestation are
+each refused by the platform itself, with no broker in the path.
+
+Still not reachable, and not pretended to be: services you do not control
+(stage 3 needs the target to run the check), and the case where the target's
+own process is compromised - it holds no credential for anyone, but it acts.
+
 Working name for the track: **Tower**. Its own package now; its own
 repository when it is more than one stage. The clearance as a UML sequence
 diagram, the tower inside the container diagram, and the clearance's state

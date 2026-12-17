@@ -52,6 +52,17 @@ class Material:
     not_after: float
 
 
+@dataclass(frozen=True)
+class AttestationMaterial:
+    """Stage 3's clearance: a signed statement, not a credential. The target
+    verifies the token itself; this is the tower's second signature on that
+    one call, bound to the holder's proof. See taper/attestation.py."""
+
+    text: str
+    serial: int
+    not_after: float
+
+
 class CA:
     def __init__(self, key: ec.EllipticCurvePrivateKey, cert: x509.Certificate):
         self.key = key
@@ -108,6 +119,15 @@ class CA:
         return self.cert.public_bytes(serialization.Encoding.PEM)
 
     # ------------------------------------------------------------------ issuing
+
+    def attest(self, claims: dict) -> AttestationMaterial:
+        """Sign one stage-3 attestation with the CA key. The target checks it
+        with the CA certificate, which it already may hold to trust nothing
+        else; no new key, and nothing a target could use to mint."""
+        from taper.attestation import sign
+        serial = int(hashlib.sha256(claims["id"].encode()).hexdigest()[:30], 16)
+        return AttestationMaterial(text=sign(self.key, claims), serial=serial,
+                                   not_after=float(claims["exp"]))
 
     def issue_client(self, role: str, subject: str, clearance_id: str,
                      now: Optional[float] = None,
